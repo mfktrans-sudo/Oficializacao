@@ -646,14 +646,29 @@ function render() {
 /* ---------- FOLHA DE FLUXO ---------- */
 const isoParaBR = s => String(s || '').split('-').reverse().join('/');
 let _ffPrintMod = null;
-const FFV = { nome:'', transp:'', destino:'', rg:'', cpf:'', placa:'', cavalo:'', carreta:'', doca:'', l1:'', l2:'', l3:'', data:'' };
+const FFV = { nome:'', transp:'', destino:'', rg:'', cpf:'', placa:'', cavalo:'', carreta:'', doca:'', lacres:'', data:'' };
 const FF_SIG = 'rom_ff_assin', FF_SIGN = 'rom_ff_assin_nome';
-const sigGet = k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
-const sigSet = (url, nome) => { try { localStorage.setItem(FF_SIG, url); localStorage.setItem(FF_SIGN, nome); } catch (e) { toast('Não foi possível salvar a assinatura neste navegador.'); } };
+/* assinatura: memória + IndexedDB (o localStorage pode estar cheio ou bloqueado) */
+const FFMEM = {};
+const sigGet = k => { if (k in FFMEM) return FFMEM[k]; try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
+const sigDB = (modo, fn) => new Promise((ok, no) => {
+  const o = indexedDB.open('rom_ff_assin', 1);
+  o.onupgradeneeded = () => o.result.createObjectStore('kv');
+  o.onerror = () => no(o.error);
+  o.onsuccess = () => { const x = o.result.transaction('kv', modo), r = fn(x.objectStore('kv')); x.oncomplete = () => { o.result.close(); ok(r.result); }; x.onerror = x.onabort = () => no(x.error); };
+});
+const sigSet = async (url, nome) => {
+  FFMEM[FF_SIG] = url; FFMEM[FF_SIGN] = nome;
+  let ok = false;
+  try { localStorage.setItem(FF_SIG, url); localStorage.setItem(FF_SIGN, nome); ok = true; } catch (e) {}
+  try { await sigDB('readwrite', s => s.put({ url, nome }, 'a')); ok = true; } catch (e) {}
+  if (!ok) toast('Assinatura aplicada, mas este navegador não deixa salvá-la para a próxima vez.');
+};
+const ffCarga = sigDB('readonly', s => s.get('a')).then(v => { if (v && !(FF_SIG in FFMEM)) { FFMEM[FF_SIG] = v.url; FFMEM[FF_SIGN] = v.nome; } }).catch(() => {});
 const ffAssinGet = () => sigGet(FF_SIG);
 const loadZip = () => window.JSZip ? Promise.resolve() : new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js'; s.onload = ok; s.onerror = () => no(new Error('sem acesso à internet')); document.head.appendChild(s); });
 function ffPrintCampos(r, dataBR) {
-  return { C6: [r.transp, r.destino].filter(Boolean).join(' - '), B7: r.nome, B8: r.rg, G8: r.cpf, B12: r.placa, B13: r.cavalo, B14: r.carreta, D12: dataBR, A19: dataBR, E19: r.doca, F19: '', J3: '', A31: 'CARREGADO (   X   ) VAZIO(        )', A33: 'LACRES: ' + [r.l1, r.l2, r.l3].filter(Boolean).join(' / ') };
+  return { C6: [r.transp, r.destino].filter(Boolean).join(' - '), B7: r.nome, B8: r.rg, G8: r.cpf, B12: r.placa, B13: r.cavalo, B14: r.carreta, D12: dataBR, A19: dataBR, E19: r.doca, F19: '', J3: '', A31: 'CARREGADO (   X   ) VAZIO(        )', A33: 'LACRES: ' + (r.lacres || '') };
 }
 const ffPrevHTML = sig => sig ? `<img src="${sig}" alt="assinatura" style="height:34px;background:#fff;padding:2px 8px;border-radius:4px;vertical-align:middle">` : '<span>padrão do modelo</span>';
 let ffPend = null;
@@ -678,7 +693,7 @@ function viewFolha(m) {
   <label style="display:block;margin-bottom:12px">Buscar motorista no cadastro (nome ou CPF)<input class="in" id="ffBusca" list="ffLista" style="width:100%"></label>
   <datalist id="ffLista">${drivers.map(d => `<option value="${esc(d.nome + ' · ' + d.cpf)}">`).join('')}</datalist>
   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px">
-  ${inp('nome','Nome')}${inp('transp','Transportadora')}${inp('destino','Destino')}${inp('rg','RG')}${inp('cpf','CPF')}${inp('placa','TRUCK/TOCO:','maxlength="8"')}${inp('cavalo','CAVALO:','maxlength="8"')}${inp('carreta','CARRETA:','maxlength="8"')}${inp('doca','Doca')}${inp('data','Data','type="date"')}${inp('l1','Lacre 1')}${inp('l2','Lacre 2')}${inp('l3','Lacre 3')}</div>
+  ${inp('nome','Nome')}${inp('transp','Transportadora')}${inp('destino','Destino')}${inp('rg','RG')}${inp('cpf','CPF')}${inp('placa','TRUCK/TOCO:','maxlength="8"')}${inp('cavalo','CAVALO:','maxlength="8"')}${inp('carreta','CARRETA:','maxlength="8"')}${inp('doca','Doca')}${inp('data','Data','type="date"')}${inp('lacres','Lacres')}</div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:14px"><b>Assinatura da folha:</b>
   <span id="ffPrev">${ffPrevHTML(sig)}</span>
   <input class="in" id="ffNomeAss" placeholder="Nome do responsável" value="${esc(sigGet(FF_SIGN))}">
@@ -700,17 +715,18 @@ function viewFolha(m) {
     const c = document.createElement('canvas'), g = c.getContext('2d'); g.font = '140px FFSig';
     c.width = Math.ceil(g.measureText(nome).width) + 60; c.height = 220;
     g.font = '140px FFSig'; g.fillStyle = '#111'; g.fillText(nome, 30, 150);
-    sigSet(c.toDataURL('image/png'), nome); q('#ffPrev').innerHTML = ffPrevHTML(ffAssinGet());
+    await sigSet(c.toDataURL('image/png'), nome); q('#ffPrev').innerHTML = ffPrevHTML(ffAssinGet());
   };
   q('#ffAplicar').onclick = () => { ffPend = aplicar(); };
   q('#ffNomeAss').onchange = e => { if (e.target.value.trim()) ffPend = aplicar(); };
   q('#ffImg').onclick = () => q('#ffFile').click();
-  q('#ffFile').onchange = e => { const f = e.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => { sigSet(r.result, ''); viewFolha(m); }; r.readAsDataURL(f); };
-  q('#ffPad').onclick = () => { sigSet('', ''); viewFolha(m); };
+  q('#ffFile').onchange = e => { const f = e.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = async () => { await sigSet(r.result, ''); viewFolha(m); }; r.readAsDataURL(f); };
+  q('#ffPad').onclick = async () => { await sigSet('', ''); viewFolha(m); };
+  ffCarga.then(() => { if (!q('#ffPrev')) return; q('#ffPrev').innerHTML = ffPrevHTML(ffAssinGet()); if (!q('#ffNomeAss').value) q('#ffNomeAss').value = sigGet(FF_SIGN); });
   q('#ffLimpa').onclick = () => { Object.keys(FFV).forEach(k => FFV[k] = ''); viewFolha(m); };
   q('#ffPrint').onclick = async () => {
     const w = window.open('', '_blank'); if (!w) return toast('Libere os pop-ups para imprimir.');
-    try { await ffPend; await loadZip(); const html = await ffPrintHTML({ dataISO: FFV.data, rows: [{ ...FFV }] }); w.document.open(); w.document.write(html); w.document.close(); w.focus(); setTimeout(() => w.print(), 700); }
+    try { await ffCarga; await ffPend; await loadZip(); const html = await ffPrintHTML({ dataISO: FFV.data, rows: [{ ...FFV }] }); w.document.open(); w.document.write(html); w.document.close(); w.focus(); setTimeout(() => w.print(), 700); }
     catch (e) { w.close(); toast('Não consegui montar a folha: ' + e.message); }
   };
 }
