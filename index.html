@@ -646,17 +646,29 @@ function render() {
 /* ---------- FOLHA DE FLUXO ---------- */
 const isoParaBR = s => String(s || '').split('-').reverse().join('/');
 let _ffPrintMod = null;
-const FFV = { nome:'', transp:'', destino:'', rg:'', cpf:'', placa:'', doca:'', l1:'', l2:'', l3:'', data:'' };
+const FFV = { nome:'', transp:'', destino:'', rg:'', cpf:'', placa:'', cavalo:'', carreta:'', doca:'', l1:'', l2:'', l3:'', data:'' };
 const FF_SIG = 'rom_ff_assin', FF_SIGN = 'rom_ff_assin_nome';
 const sigGet = k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
 const sigSet = (url, nome) => { try { localStorage.setItem(FF_SIG, url); localStorage.setItem(FF_SIGN, nome); } catch (e) { toast('Não foi possível salvar a assinatura neste navegador.'); } };
 const ffAssinGet = () => sigGet(FF_SIG);
 const loadZip = () => window.JSZip ? Promise.resolve() : new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js'; s.onload = ok; s.onerror = () => no(new Error('sem acesso à internet')); document.head.appendChild(s); });
 function ffPrintCampos(r, dataBR) {
-  return { C6: [r.transp, r.destino].filter(Boolean).join(' - '), B7: r.nome, B8: r.rg, G8: r.cpf, B12: r.placa, D12: dataBR, A19: dataBR, E19: r.doca, F19: '', J3: '', I12: r.l1, I13: r.l2, I14: r.l3 };
+  return { C6: [r.transp, r.destino].filter(Boolean).join(' - '), B7: r.nome, B8: r.rg, G8: r.cpf, B12: r.placa, B13: r.cavalo, B14: r.carreta, D12: dataBR, A19: dataBR, E19: r.doca, F19: '', J3: '', A31: 'CARREGADO (   X   ) VAZIO(        )', A33: 'LACRES: ' + [r.l1, r.l2, r.l3].filter(Boolean).join(' / ') };
 }
 const ffPrevHTML = sig => sig ? `<img src="${sig}" alt="assinatura" style="height:34px;background:#fff;padding:2px 8px;border-radius:4px;vertical-align:middle">` : '<span>padrão do modelo</span>';
 let ffPend = null;
+/* repete o carimbo + assinatura nos quadros H29:J33 e A37:C43, acima da legenda */
+function ffCarimbos(M, sig) {
+  const draws = M.draws.filter(d => d.sig || d.txt != null), box = draws.find(d => d.txt != null);
+  if (!box) return '';
+  const { X, Y } = M, x = X[box.from.col] + box.from.cx / 9525, y = Y[box.from.row] + box.from.ry / 9525;
+  const w = box.to ? X[box.to.col] + box.to.cx / 9525 - x : box.ext[0] / 9525, h = box.to ? Y[box.to.row] + box.to.ry / 9525 - y : box.ext[1] / 9525;
+  const html = ffPrintFolha({ ...M, nR: 0, nC: 0, draws }, {}, sig);
+  return [[7, 10, 28, 33], [0, 3, 36, 43]].map(([c1, c2, r1, r2]) => {
+    const aw = X[c2] - X[c1] - 8, ah = Y[r2 - 1] - Y[r1] - 6, s = Math.min(aw / w, ah / h);
+    return `<div style="left:${X[c1] + 4 + (aw - w * s) / 2}px;top:${Y[r1] + 3 + (ah - h * s) / 2}px;transform-origin:0 0;transform:scale(${s}) translate(${-x}px,${-y}px)">${html}</div>`;
+  }).join('');
+}
 function viewFolha(m) {
   if (!FFV.data) { const d = new Date(); FFV.data = new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); }
   const inp = (k, l, extra = '') => `<label style="display:block">${l}<input class="in" data-f="${k}" value="${esc(FFV[k])}" ${extra} style="width:100%"></label>`;
@@ -666,7 +678,7 @@ function viewFolha(m) {
   <label style="display:block;margin-bottom:12px">Buscar motorista no cadastro (nome ou CPF)<input class="in" id="ffBusca" list="ffLista" style="width:100%"></label>
   <datalist id="ffLista">${drivers.map(d => `<option value="${esc(d.nome + ' · ' + d.cpf)}">`).join('')}</datalist>
   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px">
-  ${inp('nome','Nome')}${inp('transp','Transportadora')}${inp('destino','Destino')}${inp('rg','RG')}${inp('cpf','CPF')}${inp('placa','Placa','maxlength="8"')}${inp('doca','Doca')}${inp('data','Data','type="date"')}${inp('l1','Lacre 1')}${inp('l2','Lacre 2')}${inp('l3','Lacre 3')}</div>
+  ${inp('nome','Nome')}${inp('transp','Transportadora')}${inp('destino','Destino')}${inp('rg','RG')}${inp('cpf','CPF')}${inp('placa','TRUCK/TOCO:','maxlength="8"')}${inp('cavalo','CAVALO:','maxlength="8"')}${inp('carreta','CARRETA:','maxlength="8"')}${inp('doca','Doca')}${inp('data','Data','type="date"')}${inp('l1','Lacre 1')}${inp('l2','Lacre 2')}${inp('l3','Lacre 3')}</div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:14px"><b>Assinatura da folha:</b>
   <span id="ffPrev">${ffPrevHTML(sig)}</span>
   <input class="in" id="ffNomeAss" placeholder="Nome do responsável" value="${esc(sigGet(FF_SIGN))}">
@@ -675,11 +687,11 @@ function viewFolha(m) {
   <span>Digite o nome do responsável (sai manuscrito no campo de assinatura das folhas geradas) ou use uma imagem PNG/JPG. Fica salvo neste navegador.</span></div>
   <div style="display:flex;gap:8px;margin-top:14px"><button class="btn primary" id="ffPrint">Imprimir folha</button><button class="btn" id="ffLimpa">Limpar</button></div></div>`;
   const q = s => m.querySelector(s);
-  m.querySelectorAll('[data-f]').forEach(i => i.oninput = () => FFV[i.dataset.f] = i.dataset.f === 'placa' ? i.value.toUpperCase() : i.value);
+  m.querySelectorAll('[data-f]').forEach(i => i.oninput = () => FFV[i.dataset.f] = ['placa','cavalo','carreta'].includes(i.dataset.f) ? i.value.toUpperCase() : i.value);
   q('#ffBusca').onchange = e => {
     const d = drivers.find(x => x.nome + ' · ' + x.cpf === e.target.value); if (!d) return;
     const tr = Store.list('transportadoras').find(x => x.id === d.transp || String(x.codigo) === String(d.transp));
-    Object.assign(FFV, { nome: d.nome || '', cpf: d.cpf || '', rg: d.rg || '', placa: d.placa || '', transp: tr ? tr.nome : (d.transp || '') });
+    Object.assign(FFV, { nome: d.nome || '', cpf: d.cpf || '', rg: d.rg || '', placa: d.placa || '', cavalo: '', carreta: '', transp: tr ? tr.nome : (d.transp || '') });
     viewFolha(m);
   };
   const aplicar = async () => {
@@ -872,7 +884,7 @@ async function ffPrintHTML(F){
     + '.ln{background:#000}.im{background-size:100% 100%;background-repeat:no-repeat}'
     + '.tb{background:#fff;border:1px solid #808080;text-align:center;color:#000;font-family:Calibri,Carlito,"Segoe UI",Arial,sans-serif;line-height:1.2;overflow:hidden}'
     + '@media screen{body{background:#9aa0a6}.pg{background:#fff;margin:12px auto}}';
-  const pages = F.rows.map(r=>'<div class="pg"><div class="sh">'+ffPrintFolha(M, ffPrintCampos(r,dataBR), sig)+'</div></div>').join('');
+  const pages = F.rows.map(r=>'<div class="pg"><div class="sh">'+ffPrintFolha(M, ffPrintCampos(r,dataBR), sig)+ffCarimbos(M, sig)+'</div></div>').join('');
   return '<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>Folhas de entrada '+dataBR+'</title><style>'+style+'</style></head><body>'+pages+'</body></html>';
 }
 
