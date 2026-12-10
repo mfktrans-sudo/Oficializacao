@@ -678,10 +678,20 @@ function ffCarimbos(M, sig) {
   if (!box) return '';
   const { X, Y } = M, x = X[box.from.col] + box.from.cx / 9525, y = Y[box.from.row] + box.from.ry / 9525;
   const w = box.to ? X[box.to.col] + box.to.cx / 9525 - x : box.ext[0] / 9525, h = box.to ? Y[box.to.row] + box.to.ry / 9525 - y : box.ext[1] / 9525;
-  const html = ffPrintFolha({ ...M, nR: 0, nC: 0, draws }, {}, sig);
+  /* nos dois quadros repetidos: sem o retângulo (borda/fundo) e com o texto ampliado até preencher o campo */
+  const html = ffPrintFolha({ ...M, nR: 0, nC: 0, draws }, {}, sig).replace('class="tb" style="', 'class="tb" style="background:none;border:0;overflow:visible;');
+  const sd = draws.find(d => d.sig), cv = document.createElement('canvas').getContext('2d');
+  cv.font = (box.sz * 4 / 3) + 'px Calibri,Carlito,"Segoe UI",Arial,sans-serif';
+  const tw = Math.max(...String(box.txt).split('\n').map(t => cv.measureText(t).width));
+  let l = x + (w - tw) / 2, rg = l + tw;
+  if (sd) {
+    const sx = X[sd.from.col] + sd.from.cx / 9525, sw = sig ? sig.cx / 9525 : (sd.to ? X[sd.to.col] + sd.to.cx / 9525 - sx : sd.ext[0] / 9525);
+    l = Math.min(l, sx); rg = Math.max(rg, sx + sw);
+  }
+  const cw = rg - l;
   return [[7, 10, 28, 33], [0, 3, 36, 43]].map(([c1, c2, r1, r2]) => {
-    const aw = X[c2] - X[c1] - 8, ah = Y[r2 - 1] - Y[r1] - 6, s = Math.min(aw / w, ah / h);
-    return `<div style="left:${X[c1] + 4 + (aw - w * s) / 2}px;top:${Y[r1] + 3 + (ah - h * s) / 2}px;transform-origin:0 0;transform:scale(${s}) translate(${-x}px,${-y}px)">${html}</div>`;
+    const aw = X[c2] - X[c1] - 8, ah = Y[r2 - 1] - Y[r1] - 6, s = Math.min(aw / cw, ah / h) * 0.7;
+    return `<div style="left:${X[c1] + 4 + (aw - cw * s) / 2}px;top:${Y[r1] + 3 + (ah - h * s) / 2}px;transform-origin:0 0;transform:scale(${s}) translate(${-l}px,${-y}px)">${html}</div>`;
   }).join('');
 }
 function viewFolha(m) {
