@@ -646,7 +646,7 @@ function render() {
 /* ---------- FOLHA DE FLUXO ---------- */
 const isoParaBR = s => String(s || '').split('-').reverse().join('/');
 let _ffPrintMod = null;
-const FFV = { nome:'', transp:'', destino:'', rg:'', cpf:'', placa:'', cavalo:'', carreta:'', doca:'', lacres:'', data:'' };
+const FFV = { nome:'', transp:'', destino:'', rg:'', cpf:'', placa:'', cavalo:'', carreta:'', doca:'', lacres:'', data:'', aj1:'', aj1rg:'', aj2:'', aj2rg:'', aj2on:'' };
 const FF_SIG = 'rom_ff_assin', FF_SIGN = 'rom_ff_assin_nome';
 /* assinatura: memória + IndexedDB (o localStorage pode estar cheio ou bloqueado) */
 const FFMEM = {};
@@ -668,7 +668,9 @@ const ffCarga = sigDB('readonly', s => s.get('a')).then(v => { if (v && !(FF_SIG
 const ffAssinGet = () => sigGet(FF_SIG);
 const loadZip = () => window.JSZip ? Promise.resolve() : new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js'; s.onload = ok; s.onerror = () => no(new Error('sem acesso à internet')); document.head.appendChild(s); });
 function ffPrintCampos(r, dataBR) {
-  return { C6: [r.transp, r.destino].filter(Boolean).join(' - '), B7: r.nome, B8: r.rg, G8: r.cpf, B12: r.placa, B13: r.cavalo, B14: r.carreta, D12: dataBR, A19: dataBR, E19: r.doca, F19: '', J3: '', A31: 'CARREGADO (   X   ) VAZIO(        )', A33: 'LACRES: ' + (r.lacres || '') };
+  const aj = [[r.aj1, r.aj1rg]]; if (r.aj2on) aj.push([r.aj2, r.aj2rg]);
+  const ajs = aj.filter(a => a[0] || a[1]);   /* o primeiro preenchido sempre ocupa o primeiro campo */
+  return { B9: ajs[0] ? ajs[0][0] || '' : '', G9: ajs[0] ? ajs[0][1] || '' : '', B10: ajs[1] ? ajs[1][0] || '' : '', G10: ajs[1] ? ajs[1][1] || '' : '', C6: [r.transp, r.destino].filter(Boolean).join(' - '), B7: r.nome, B8: r.rg, G8: r.cpf, B12: r.placa, B13: r.cavalo, B14: r.carreta, D12: dataBR, A19: dataBR, E19: r.doca, F19: '', J3: '', A31: 'CARREGADO (   X   ) VAZIO(        )', A33: 'LACRES: ' + (r.lacres || '') };
 }
 const ffPrevHTML = sig => sig ? `<img src="${sig}" alt="assinatura" style="height:34px;background:#fff;padding:2px 8px;border-radius:4px;vertical-align:middle">` : '<span>padrão do modelo</span>';
 let ffPend = null;
@@ -703,7 +705,7 @@ function viewFolha(m) {
   <label style="display:block;margin-bottom:12px">Buscar motorista no cadastro (nome ou CPF)<input class="in" id="ffBusca" list="ffLista" style="width:100%"></label>
   <datalist id="ffLista">${drivers.map(d => `<option value="${esc(d.nome + ' · ' + d.cpf)}">`).join('')}</datalist>
   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px">
-  ${inp('nome','Nome')}${inp('transp','Transportadora')}${inp('destino','Destino')}${inp('rg','RG')}${inp('cpf','CPF')}${inp('placa','TRUCK/TOCO:','maxlength="8"')}${inp('cavalo','CAVALO:','maxlength="8"')}${inp('carreta','CARRETA:','maxlength="8"')}${inp('doca','Doca')}${inp('data','Data','type="date"')}${inp('lacres','Lacres')}</div>
+  ${inp('nome','Nome')}${inp('transp','Transportadora')}${inp('destino','Destino')}${inp('rg','RG')}${inp('cpf','CPF')}${inp('placa','TRUCK/TOCO:','maxlength="8"')}${inp('cavalo','CAVALO:','maxlength="8"')}${inp('carreta','CARRETA:','maxlength="8"')}${inp('doca','Doca')}${inp('data','Data','type="date"')}${inp('lacres','Lacres')}${inp('aj1','Ajudante')}${inp('aj1rg','RG do ajudante')}${FFV.aj2on ? inp('aj2','2º Ajudante') + inp('aj2rg','RG do 2º ajudante') + '<div style="display:flex;align-items:flex-end"><button class="btn" id="ffRemAj">Remover 2º ajudante</button></div>' : '<div style="display:flex;align-items:flex-end"><button class="btn" id="ffAddAj">+ Adicionar 2º ajudante</button></div>'}</div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:14px"><b>Assinatura da folha:</b>
   <span id="ffPrev">${ffPrevHTML(sig)}</span>
   <input class="in" id="ffNomeAss" placeholder="Nome do responsável" value="${esc(sigGet(FF_SIGN))}">
@@ -733,6 +735,8 @@ function viewFolha(m) {
   q('#ffFile').onchange = e => { const f = e.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = async () => { await sigSet(r.result, ''); viewFolha(m); }; r.readAsDataURL(f); };
   q('#ffPad').onclick = async () => { await sigSet('', ''); viewFolha(m); };
   ffCarga.then(() => { if (!q('#ffPrev')) return; q('#ffPrev').innerHTML = ffPrevHTML(ffAssinGet()); if (!q('#ffNomeAss').value) q('#ffNomeAss').value = sigGet(FF_SIGN); });
+  if (q('#ffAddAj')) q('#ffAddAj').onclick = () => { FFV.aj2on = '1'; viewFolha(m); };
+  if (q('#ffRemAj')) q('#ffRemAj').onclick = () => { FFV.aj2on = ''; FFV.aj2 = ''; FFV.aj2rg = ''; viewFolha(m); };
   q('#ffLimpa').onclick = () => { Object.keys(FFV).forEach(k => FFV[k] = ''); viewFolha(m); };
   q('#ffPrint').onclick = async () => {
     const w = window.open('', '_blank'); if (!w) return toast('Libere os pop-ups para imprimir.');
